@@ -6,7 +6,7 @@ import sys
 import time
 
 from . import audio_io
-from .brain import Brain
+from .brain import friendly_brain_error, make_brain
 from .config import load_config
 from .fish import FishAudio, friendly_error, warn
 from .memory import Memory
@@ -68,13 +68,18 @@ def main() -> int:
         speak(text)
 
     toolbox = ToolBox(memory, cfg.tools, notify=notify)
-    brain = Brain(
-        cfg.anthropic_api_key, cfg.brain, cfg.persona, memory, toolbox
+    brain = make_brain(
+        cfg.brain_provider,
+        cfg.brain_api_key,
+        cfg.brain,
+        cfg.persona,
+        memory,
+        toolbox,
     )
 
     print(BANNER)
     print(f"  聲音：{cfg.fish.get('reference_id') or 'Fish Audio 預設'}")
-    print(f"  大腦：{cfg.brain.get('model')}")
+    print(f"  大腦：{cfg.brain_provider} / {brain.model}")
     print(f"  記憶：{len(memory.facts)} 件長期事實、{len(memory.history)} 則歷史訊息")
     if text_mode:
         print("  模式：純文字（不使用麥克風）")
@@ -163,7 +168,7 @@ def main() -> int:
             try:
                 reply = brain.ask(user_text)
             except Exception as exc:  # noqa: BLE001
-                warn(f"大腦出錯：{exc}")
+                warn(friendly_brain_error(exc, cfg.brain_provider))
                 continue
 
             print(f"{cfg.assistant_name} ▸ {reply}\n")

@@ -1,16 +1,34 @@
-"""大腦：Claude + tool use 迴圈。"""
+"""大腦：把使用者的話送給 LLM，跑完工具呼叫迴圈，回傳要唸出來的文字。
+
+支援兩種 provider，在 config.yaml 的 brain.provider 切換：
+  gemini  → Google Gemini（google-genai）
+  claude  → Anthropic Claude（anthropic）
+
+兩邊的工具呼叫格式差很多，所以各自實作 ask()，但共用
+system prompt 組裝、記憶、ToolBox 與同一份 TOOL_SCHEMAS。
+"""
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
 
-from anthropic import Anthropic
-
 from .memory import Memory
 from .tools import TOOL_SCHEMAS, ToolBox
 
+MAX_TOOL_ROUNDS = 8  # 防止工具迴圈打不完
 
-class Brain:
+DEFAULT_MODELS = {
+    "gemini": "gemini-2.5-flash",
+    "claude": "claude-sonnet-5-5",
+}
+
+
+# ---------------------------------------------------------------------------
+class BaseBrain:
+    """共用的部分：system prompt、記憶、工具執行。"""
+
+    provider = "base"
+
     def __init__(
         self,
         api_key: str,
@@ -20,8 +38,9 @@ class Brain:
         toolbox: ToolBox,
         verbose: bool = True,
     ):
-        self.client = Anthropic(api_key=api_key)
-        self.model = cfg.get("model", "claude-sonnet-5-5")
+        self.api_key = api_key
+        self.cfg = cfg
+        self.model = (cfg.get("model") or "").strip() or DEFAULT_MODELS[self.provider]
         self.max_tokens = int(cfg.get("max_tokens", 400))
         self.persona = persona
         self.memory = memory
@@ -38,32 +57,144 @@ class Brain:
         )
         return "\n\n".join(p for p in parts if p)
 
-    def ask(self, user_text: str) -> str:
-        """送出一句話，跑完 tool use 迴圈，回傳最終要唸出來的文字。"""
-        self.memory.add("user", user_text)
+    def _run_tool(self, name: str, args: dict[str, Any]) -> str:
+        if self.verbose:
+            print(f"  🔧 {name}({_short(args)})")
+        return self.toolbox.run(name, args)
 
-        for _ in range(8):  # 防無限迴圈
+    def ask(self, user_text: str) -> str:  # pragma: no cover - 由子類別實作
+        raise NotImplementedError
+
+
+# ---------------------------------------------------------------------------
+class GeminiBrain(BaseBrain):
+    provider = "gemini"
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        from google import genai  # 延遲載入，沒用到就不需要裝
+
+        self.genai = genai
+        from google.genai import types
+
+        self.types = types
+        self.client = genai.Client(api_key=self.api_key)
+
+        # Gemini 2.5 系列預設開啟 thinking，會吃掉 max_output_tokens 的額度，
+        # 導致回覆是空的。語音助理要短又快，預設關掉。
+        self.thinking_budget = int(self.cfg.get("thinking_budget", 0))
+
+        self._tools = [
+            types.Tool(function_declarations=[_to_gemini_decl(t) for t in TOOL_SCHEMAS])
+        ]
+
+    def _config(self) -> Any:
+        types = self.types
+        kwargs: dict[str, Any] = {
+            "system_instruction": self._system_prompt(),
+            "max_output_tokens": self.max_tokens,
+            "tools": self._tools,
+            # 我們自己執行工具，不要 SDK 偷偷幫我們呼叫 Python 函式
+            "automatic_function_calling": types.AutomaticFunctionCallingConfig(
+                disable=True
+            ),
+        }
+        if self.thinking_budget >= 0:
+            kwargs["thinking_config"] = types.ThinkingConfig(
+                thinking_budget=self.thinking_budget
+            )
+        return types.GenerateContentConfig(**kwargs)
+
+    def ask(self, user_text: str) -> str:
+        types = self.types
+
+        # 把共用記憶轉成 Gemini 的 Content（注意 Gemini 用 "model" 而不是 "assistant"）
+        contents: list[Any] = [
+            types.Content(
+                role="model" if t["role"] == "assistant" else "user",
+                parts=[types.Part(text=t["text"])],
+            )
+            for t in self.memory.recent_turns()
+        ]
+        contents.append(
+            types.Content(role="user", parts=[types.Part(text=user_text)])
+        )
+
+        self.memory.add_turn("user", user_text)
+
+        for _ in range(MAX_TOOL_ROUNDS):
+            response = self.client.models.generate_content(
+                model=self.model, contents=contents, config=self._config()
+            )
+
+            calls = list(response.function_calls or [])
+            if not calls:
+                reply = (response.text or "").strip()
+                if not reply:
+                    reply = _empty_reply_hint(response)
+                self.memory.add_turn("assistant", reply)
+                return reply
+
+            # 把模型那一輪（含 function call）放回對話
+            candidate = (response.candidates or [None])[0]
+            if candidate is not None and candidate.content is not None:
+                contents.append(candidate.content)
+
+            # 執行每一個被要求的工具，結果包成 function_response
+            result_parts = []
+            for call in calls:
+                output = self._run_tool(call.name, dict(call.args or {}))
+                result_parts.append(
+                    types.Part.from_function_response(
+                        name=call.name, response={"result": output}
+                    )
+                )
+            contents.append(types.Content(role="user", parts=result_parts))
+
+        return _give_up()
+
+
+# ---------------------------------------------------------------------------
+class ClaudeBrain(BaseBrain):
+    provider = "claude"
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        from anthropic import Anthropic  # 延遲載入
+
+        self.client = Anthropic(api_key=self.api_key)
+
+    def ask(self, user_text: str) -> str:
+        messages: list[dict[str, Any]] = [
+            {"role": t["role"], "content": t["text"]}
+            for t in self.memory.recent_turns()
+        ]
+        messages.append({"role": "user", "content": user_text})
+
+        self.memory.add_turn("user", user_text)
+
+        for _ in range(MAX_TOOL_ROUNDS):
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
                 system=self._system_prompt(),
                 tools=TOOL_SCHEMAS,
-                messages=self.memory.recent_messages(),
+                messages=messages,
             )
-
-            self.memory.add("assistant", list(response.content))
+            messages.append({"role": "assistant", "content": response.content})
 
             if response.stop_reason != "tool_use":
-                return _text_of(response.content)
+                reply = "".join(
+                    b.text for b in response.content if getattr(b, "type", "") == "text"
+                ).strip()
+                self.memory.add_turn("assistant", reply)
+                return reply
 
-            # 執行所有被要求的工具
             results = []
             for block in response.content:
                 if block.type != "tool_use":
                     continue
-                if self.verbose:
-                    print(f"  🔧 {block.name}({_short(block.input)})")
-                output = self.toolbox.run(block.name, dict(block.input))
+                output = self._run_tool(block.name, dict(block.input))
                 results.append(
                     {
                         "type": "tool_result",
@@ -71,13 +202,89 @@ class Brain:
                         "content": output,
                     }
                 )
-            self.memory.add("user", results)
+            messages.append({"role": "user", "content": results})
 
-        return "抱歉，我想太久繞不出來了，可以換個方式問嗎？"
+        return _give_up()
 
 
-def _text_of(blocks: list[Any]) -> str:
-    return "".join(b.text for b in blocks if getattr(b, "type", "") == "text").strip()
+# ---------------------------------------------------------------------------
+BRAINS: dict[str, type[BaseBrain]] = {
+    "gemini": GeminiBrain,
+    "claude": ClaudeBrain,
+}
+
+
+def make_brain(
+    provider: str,
+    api_key: str,
+    cfg: dict[str, Any],
+    persona: str,
+    memory: Memory,
+    toolbox: ToolBox,
+    verbose: bool = True,
+) -> BaseBrain:
+    cls = BRAINS.get(provider)
+    if cls is None:
+        raise SystemExit(
+            f"config.yaml 的 brain.provider 寫了不認識的值「{provider}」，"
+            f"可選：{'、'.join(BRAINS)}"
+        )
+    return cls(api_key, cfg, persona, memory, toolbox, verbose)
+
+
+# ---------------------------------------------------------------------------
+def _to_gemini_decl(schema: dict[str, Any]) -> dict[str, Any]:
+    """把 Claude 格式的工具定義轉成 Gemini 的 function declaration。
+
+    重點：沒有參數的工具必須整個省略 parameters，
+    送 {"type": "object", "properties": {}} 會被 Gemini 回 400。
+    """
+    decl: dict[str, Any] = {
+        "name": schema["name"],
+        "description": schema["description"],
+    }
+    params = schema.get("input_schema") or {}
+    if params.get("properties"):
+        decl["parameters_json_schema"] = params
+    return decl
+
+
+def _empty_reply_hint(response: Any) -> str:
+    """模型沒給文字時，盡量講出原因而不是沉默。"""
+    reason = ""
+    try:
+        candidate = (response.candidates or [None])[0]
+        reason = str(getattr(candidate, "finish_reason", "") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    if "MAX_TOKENS" in reason.upper():
+        return "我的回覆被長度限制截斷了，可以把 config 的 max_tokens 調大一點。"
+    if "SAFETY" in reason.upper() or "BLOCK" in reason.upper():
+        return "這個問題被安全性設定擋下來了，換個方式問問看。"
+    return "抱歉，我這次沒產生出回覆，可以再說一次嗎？"
+
+
+def friendly_brain_error(exc: Exception, provider: str) -> str:
+    """把 LLM 的原始錯誤翻成人話。"""
+    msg = str(exc)
+    low = msg.lower()
+    key_env = "GEMINI_API_KEY" if provider == "gemini" else "ANTHROPIC_API_KEY"
+
+    if "api_key_invalid" in low or "api key not valid" in low or "401" in msg:
+        return f"{provider} 金鑰無效，請檢查 .env 裡的 {key_env}（注意不要有多餘空格或引號）。"
+    if "permission_denied" in low or "403" in msg:
+        return f"{provider} 金鑰沒有權限，可能是沒啟用 API 或金鑰被限制了。"
+    if "quota" in low or "resource_exhausted" in low or "429" in msg:
+        return f"{provider} 額度用完或呼叫太頻繁，稍等一下再試。"
+    if "not found" in low and "model" in low:
+        return f"找不到模型「{msg}」，請檢查 config.yaml 的 brain.model 拼字。"
+    if "timeout" in low or "connection" in low or "unavailable" in low:
+        return f"連不上 {provider}（網路問題）：{msg[:120]}"
+    return f"{provider} 發生錯誤：{msg[:200]}"
+
+
+def _give_up() -> str:
+    return "抱歉，我想太久繞不出來了，可以換個方式問嗎？"
 
 
 def _short(obj: Any, limit: int = 60) -> str:

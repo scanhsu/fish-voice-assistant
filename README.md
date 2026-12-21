@@ -1,11 +1,12 @@
 # 🐟 個人語音助理
 
-Fish Audio 當耳朵和嘴巴，Claude 當腦袋。在自己電腦上跑，講話就能對談。
+Fish Audio 當耳朵和嘴巴，Gemini 或 Claude 當腦袋。在自己電腦上跑，講話就能對談。
 
 ```
-麥克風 ──▶ Fish Audio ASR ──▶ Claude (+工具) ──▶ Fish Audio TTS ──▶ 喇叭
-                                   │
-                              長期記憶 / 計時器 / 天氣
+麥克風 ──▶ Fish Audio ASR ──▶ 大腦 (+工具) ──▶ Fish Audio TTS ──▶ 喇叭
+                                │
+                      Gemini 或 Claude，config 一行切換
+                      長期記憶 / 計時器 / 天氣
 ```
 
 ## 功能
@@ -14,6 +15,7 @@ Fish Audio 當耳朵和嘴巴，Claude 當腦袋。在自己電腦上跑，講�
 - **長期記憶** — 助理會主動記住關於你的事，重開也記得
 - **聲音克隆** — 錄一段自己（或任何人）的聲音，讓助理用那個聲音說話
 - **工具呼叫** — 查時間、查天氣、設計時器、記事／回想
+- **可換大腦** — Gemini 與 Claude 共用同一套工具與記憶，改 `config.yaml` 一行就切換
 
 ## 安裝
 
@@ -34,8 +36,14 @@ cp .env.example .env
 ```
 
 金鑰哪裡拿：
-- `FISH_API_KEY` — <https://fish.audio> → 右上角頭像 → API Keys
-- `ANTHROPIC_API_KEY` — <https://console.anthropic.com> → API Keys
+
+| 變數 | 哪裡拿 | 什麼時候要填 |
+|---|---|---|
+| `FISH_API_KEY` | <https://fish.audio> → 右上角頭像 → API Keys | 一定要 |
+| `GEMINI_API_KEY` | <https://aistudio.google.com/apikey> | `provider: gemini` 時 |
+| `ANTHROPIC_API_KEY` | <https://console.anthropic.com> → API Keys | `provider: claude` 時 |
+
+只需要填大腦那一把，不用兩把都準備。
 
 ## 執行
 
@@ -61,6 +69,28 @@ python run.py
 ```bash
 python run.py --text --mute
 ```
+
+## 換大腦
+
+改 `config.yaml`：
+
+```yaml
+brain:
+  provider: "gemini"   # 或 "claude"
+  model: ""            # 留空用預設
+```
+
+對應的金鑰填進 `.env` 就好，兩個 provider 共用同一套工具、同一份記憶，對話歷史也能無縫接續（歷史只存純文字，不存任何 provider 專屬結構）。
+
+### Gemini 的 thinking 要注意
+
+Gemini 2.5 系列預設開啟「思考」，而思考會消耗 `max_tokens` 的額度。語音助理的回覆很短（`max_tokens: 400`），若不關掉思考，很容易整個額度被思考吃光、回傳空字串。所以預設是：
+
+```yaml
+  thinking_budget: 0   # 關閉思考，最快
+```
+
+想讓它想久一點再回答，改成 `-1`（模型自行決定），同時把 `max_tokens` 調大到 1000 以上。
 
 ## 聲音克隆
 
@@ -96,7 +126,9 @@ fish_audio:
 | `assistant.persona` | 助理的個性與講話風格 |
 | `fish_audio.reference_id` | 用哪個聲音說話 |
 | `fish_audio.tts_model` | `s1`（最好）/ `speech-1.6` / `speech-1.5` |
-| `brain.model` | `claude-sonnet-5-5`（預設）或 `claude-haiku-5-5`（更便宜快） |
+| `brain.provider` | `gemini`（預設）或 `claude` |
+| `brain.model` | 留空 = 用該 provider 的預設。Gemini 可填 `gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash`；Claude 可填 `claude-sonnet-5-5` / `claude-haiku-5-5` |
+| `brain.thinking_budget` | 只對 Gemini 有效。`0` 關閉思考（預設、最快），`-1` 交給模型決定 |
 | `audio.silence_threshold` | 環境吵就調高（0.02~0.05） |
 | `audio.silence_stop_seconds` | 設成 `0` 改成按 Enter 手動結束錄音 |
 | `tools.default_location` | 沒講地點時查哪裡的天氣 |
@@ -108,7 +140,7 @@ assistant/
   config.py    設定載入
   audio_io.py  麥克風錄音 / 喇叭播放
   fish.py      Fish Audio：ASR、TTS、聲音克隆
-  brain.py     Claude + tool use 迴圈
+  brain.py     大腦：GeminiBrain / ClaudeBrain，共用工具迴圈
   memory.py    對話歷史 + 長期事實
   tools.py     工具定義與實作
   cli.py       主迴圈
@@ -153,7 +185,9 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | 一直說「沒聽到聲音」 | `config.yaml` 的 `silence_threshold` 調低（0.005） |
 | 還沒講完就送出 | `silence_stop_seconds` 調大（2.5），或設 0 改手動按 Enter |
 | 播放失敗、無法解碼 | `audio_format` 設成 `wav` |
-| `401 Unauthorized` | 檢查 `.env` 的金鑰有沒有多空白或引號 |
+| `401` / `API key not valid` | 檢查 `.env` 的金鑰有沒有多空白或引號，以及填的是不是 `provider` 對應的那一把 |
+| Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
+| `缺少環境變數` | 訊息會直接告訴你缺哪一個、目前 provider 是誰 |
 | 回答太長、唸很久 | 調小 `brain.max_tokens`，或在 `persona` 強調「一次只講兩句」 |
 
 ## 之後可以加的

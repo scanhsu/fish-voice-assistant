@@ -24,17 +24,23 @@ class Memory:
         self.facts: list[dict[str, Any]] = _load_json(self.facts_path, [])
 
     # ---------------- 對話歷史 ----------------
-    def recent_messages(self) -> list[dict[str, Any]]:
-        """回傳要送進 Claude 的訊息（只取最近 N 輪）。"""
+    # 這裡只存「純文字的對話輪次」，不存任何 provider 專屬的結構
+    # （Claude 的 tool_use 區塊、Gemini 的 Content 物件都不進來），
+    # 這樣同一份歷史才能在不同 provider 之間共用。
+    # 工具呼叫的來回只活在單次 ask() 的暫存清單裡。
+    def recent_turns(self) -> list[dict[str, str]]:
+        """回傳最近 N 輪對話，格式為 [{"role": "user"|"assistant", "text": ...}]。"""
         limit = self.history_turns * 2
-        return self.history[-limit:] if limit > 0 else []
+        turns = self.history[-limit:] if limit > 0 else []
+        return [t for t in turns if isinstance(t.get("text"), str)]
 
-    def add(self, role: str, content: Any) -> None:
-        self.history.append({"role": role, "content": content})
+    def add_turn(self, role: str, text: str) -> None:
+        if not isinstance(text, str) or not text.strip():
+            return
+        self.history.append({"role": role, "text": text})
 
     def save_history(self) -> None:
-        # 只存純文字的輪次，避免 tool_use 區塊讓下次啟動時 context 殘缺
-        clean = [m for m in self.history if isinstance(m.get("content"), str)]
+        clean = [t for t in self.history if isinstance(t.get("text"), str)]
         _save_json(self.history_path, clean[-200:])
 
     def clear_history(self) -> None:
