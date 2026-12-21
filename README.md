@@ -1,0 +1,164 @@
+# 🐟 個人語音助理
+
+Fish Audio 當耳朵和嘴巴，Claude 當腦袋。在自己電腦上跑，講話就能對談。
+
+```
+麥克風 ──▶ Fish Audio ASR ──▶ Claude (+工具) ──▶ Fish Audio TTS ──▶ 喇叭
+                                   │
+                              長期記憶 / 計時器 / 天氣
+```
+
+## 功能
+
+- **語音對談** — 按 Enter 開始講，停頓一下自動送出，助理用語音回答
+- **長期記憶** — 助理會主動記住關於你的事，重開也記得
+- **聲音克隆** — 錄一段自己（或任何人）的聲音，讓助理用那個聲音說話
+- **工具呼叫** — 查時間、查天氣、設計時器、記事／回想
+
+## 安裝
+
+需要 Python 3.10 以上。
+
+```bash
+# 1. 系統音訊函式庫
+brew install portaudio          # macOS
+# sudo apt install libportaudio2 # Ubuntu/Debian
+
+# 2. Python 套件
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# 3. 金鑰
+cp .env.example .env
+# 用編輯器打開 .env，填入 FISH_API_KEY 與 ANTHROPIC_API_KEY
+```
+
+金鑰哪裡拿：
+- `FISH_API_KEY` — <https://fish.audio> → 右上角頭像 → API Keys
+- `ANTHROPIC_API_KEY` — <https://console.anthropic.com> → API Keys
+
+## 執行
+
+```bash
+python run.py
+```
+
+然後直接按 **Enter** 開始說話。
+
+| 指令 | 作用 |
+|---|---|
+| `Enter` | 開始錄音（停頓 1.5 秒自動送出） |
+| 直接打字 | 不想說話時用打的 |
+| `/voices` | 列出你的 Fish Audio 聲音模型 |
+| `/facts` | 看助理記住了什麼 |
+| `/clear` | 清掉對話歷史（長期記憶保留） |
+| `/mute` | 切換只顯示文字、不發聲 |
+| `/devices` | 列出音訊裝置（抓不到麥克風時用） |
+| `/quit` | 離開 |
+
+開發／省錢時可以用純文字模式，完全不碰麥克風與 ASR：
+
+```bash
+python run.py --text --mute
+```
+
+## 聲音克隆
+
+```bash
+# 現場錄一段（建議 15~30 秒，安靜環境）
+python scripts/clone_voice.py record "我的聲音"
+
+# 或用現成音檔
+python scripts/clone_voice.py clone "我的聲音" sample1.wav sample2.wav
+
+# 試聽
+python scripts/clone_voice.py test <reference_id> "你好，這是測試"
+
+# 列出所有聲音模型
+python scripts/clone_voice.py list
+```
+
+克隆完把印出來的 `reference_id` 填進 `config.yaml`：
+
+```yaml
+fish_audio:
+  reference_id: "你的-reference-id"
+```
+
+> ⚠️ 只克隆你自己的聲音，或你已取得對方明確同意的聲音。
+
+## 設定
+
+全部調整都在 `config.yaml`，改完存檔重開即可。常用的：
+
+| 設定 | 說明 |
+|---|---|
+| `assistant.persona` | 助理的個性與講話風格 |
+| `fish_audio.reference_id` | 用哪個聲音說話 |
+| `fish_audio.tts_model` | `s1`（最好）/ `speech-1.6` / `speech-1.5` |
+| `brain.model` | `claude-sonnet-5-5`（預設）或 `claude-haiku-5-5`（更便宜快） |
+| `audio.silence_threshold` | 環境吵就調高（0.02~0.05） |
+| `audio.silence_stop_seconds` | 設成 `0` 改成按 Enter 手動結束錄音 |
+| `tools.default_location` | 沒講地點時查哪裡的天氣 |
+
+## 檔案結構
+
+```
+assistant/
+  config.py    設定載入
+  audio_io.py  麥克風錄音 / 喇叭播放
+  fish.py      Fish Audio：ASR、TTS、聲音克隆
+  brain.py     Claude + tool use 迴圈
+  memory.py    對話歷史 + 長期事實
+  tools.py     工具定義與實作
+  cli.py       主迴圈
+scripts/
+  clone_voice.py  聲音克隆
+data/            記憶檔（已加入 .gitignore）
+```
+
+## 加新工具
+
+兩個地方：
+
+1. `assistant/tools.py` 的 `TOOL_SCHEMAS` 加一筆定義（給 Claude 看的說明）
+2. 同一個檔案的 `ToolBox` 加一個 `_tool_<名字>` method
+
+例如加「查股價」：
+
+```python
+# TOOL_SCHEMAS 裡
+{
+    "name": "get_stock_price",
+    "description": "查詢股票現在的價格。",
+    "input_schema": {
+        "type": "object",
+        "properties": {"symbol": {"type": "string", "description": "股票代號，例如 2330.TW"}},
+        "required": ["symbol"],
+    },
+}
+
+# ToolBox 裡
+def _tool_get_stock_price(self, symbol: str) -> str:
+    ...
+    return f"{symbol} 現在 {price} 元。"
+```
+
+## 疑難排解
+
+| 症狀 | 處理 |
+|---|---|
+| `無法載入音訊後端` | 裝 portaudio（見上面安裝步驟） |
+| 抓不到麥克風 | `python run.py --devices` 看裝置清單；macOS 要到「系統設定 → 隱私權 → 麥克風」允許終端機 |
+| 一直說「沒聽到聲音」 | `config.yaml` 的 `silence_threshold` 調低（0.005） |
+| 還沒講完就送出 | `silence_stop_seconds` 調大（2.5），或設 0 改手動按 Enter |
+| 播放失敗、無法解碼 | `audio_format` 設成 `wav` |
+| `401 Unauthorized` | 檢查 `.env` 的金鑰有沒有多空白或引號 |
+| 回答太長、唸很久 | 調小 `brain.max_tokens`，或在 `persona` 強調「一次只講兩句」 |
+
+## 之後可以加的
+
+- **串流 TTS**：Claude 邊吐字邊切句送 TTS，延遲從 3~5 秒降到 1 秒內
+- **喚醒詞**：加 `openwakeword`，不用按 Enter，喊「嘿小魚」就醒
+- **常駐服務**：包成 launchd / systemd，開機自動跑
+- **更多工具**：行事曆、Gmail、智慧家電、查股價

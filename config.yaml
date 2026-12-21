@@ -1,0 +1,57 @@
+# ============================================================
+#  個人語音助理設定檔
+#  改完存檔即可，不用動程式碼
+# ============================================================
+
+assistant:
+  # 助理的名字（會出現在 system prompt 裡）
+  name: "小魚"
+
+  # 助理的個性 / 行為準則。
+  # 重要：因為輸出會被唸出來，所以要求它講短話、不要用 markdown。
+  persona: |
+    你是一個名叫「小魚」的個人語音助理，講台灣習慣的繁體中文。
+
+    你的回答會被轉成語音唸出來給使用者聽，所以：
+    - 講白話、口語化，像朋友聊天，不要像在唸文件。
+    - 一次講 1~3 句話就好，除非使用者明確要求詳細說明。
+    - 絕對不要用 markdown 符號（不要 *、#、-、表格、程式碼區塊）。
+    - 數字、單位要寫成唸得出來的樣子（例如「攝氏二十六度」而不是「26°C」）。
+    - 不確定的事就說不確定，不要編。
+    - 需要查資料或記東西時，主動使用你的工具。
+
+fish_audio:
+  # TTS 模型：s2-pro / s1（推薦）/ s1-mini（便宜）/ speech-1.6 / speech-1.5
+  tts_model: "s1"
+
+  # 聲音。留空 = 用 Fish Audio 預設聲音。
+  # 要用自己克隆的聲音，執行 python scripts/clone_voice.py 取得 reference_id 後填在這裡。
+  reference_id: ""
+
+  # ASR 語言：zh / en / ja / ko ...
+  asr_language: "zh"
+
+  # 音訊格式，wav 最好處理（不需要額外解碼器）
+  audio_format: "wav"
+
+brain:
+  # 大腦模型。要省錢可以換 claude-haiku-5-5
+  model: "claude-sonnet-5-5"
+  max_tokens: 400
+  # 短期記憶：帶進 context 的對話輪數（一輪 = 你說一句 + 助理答一句）
+  history_turns: 12
+
+audio:
+  sample_rate: 44100
+  channels: 1
+  # 錄音自動停止：連續靜音超過這麼多秒就送出（設 0 = 關閉，改用按 Enter 停止）
+  silence_stop_seconds: 1.5
+  # 音量低於這個值視為靜音（0.0~1.0，環境吵就調高一點，例如 0.02）
+  silence_threshold: 0.01
+  # 單次錄音最長秒數，防呆
+  max_record_seconds: 30
+
+tools:
+  # 預設地點，用於「今天天氣如何」這種沒講地點的問題
+  default_location: "Taipei"
+  timezone: "Asia/Taipei"

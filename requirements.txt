@@ -1,0 +1,15 @@
+# --- Fish Audio（TTS / ASR / 聲音克隆）---
+fish-audio-sdk>=2024.12.5
+
+# --- 大腦 ---
+anthropic>=0.40.0
+
+# --- 麥克風錄音 / 喇叭播放 ---
+sounddevice>=0.4.6
+soundfile>=0.12.1
+numpy>=1.24
+
+# --- 設定與工具 ---
+python-dotenv>=1.0.0
+PyYAML>=6.0
+requests>=2.31
