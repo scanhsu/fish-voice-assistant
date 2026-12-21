@@ -9,6 +9,7 @@ system prompt 組裝、記憶、ToolBox 與同一份 TOOL_SCHEMAS。
 """
 from __future__ import annotations
 
+import sys
 from datetime import datetime
 from typing import Any
 
@@ -83,6 +84,7 @@ class GeminiBrain(BaseBrain):
         # Gemini 2.5 系列預設開啟 thinking，會吃掉 max_output_tokens 的額度，
         # 導致回覆是空的。語音助理要短又快，預設關掉。
         self.thinking_budget = int(self.cfg.get("thinking_budget", 0))
+        self._use_thinking_config = True
 
         self._tools = [
             types.Tool(function_declarations=[_to_gemini_decl(t) for t in TOOL_SCHEMAS])
@@ -99,11 +101,39 @@ class GeminiBrain(BaseBrain):
                 disable=True
             ),
         }
-        if self.thinking_budget >= 0:
+        if self._use_thinking_config and self.thinking_budget >= 0:
             kwargs["thinking_config"] = types.ThinkingConfig(
                 thinking_budget=self.thinking_budget
             )
         return types.GenerateContentConfig(**kwargs)
+
+    def _generate(self, contents: list[Any]) -> Any:
+        """送出請求；若 thinking_config 不被這個模型接受就拿掉後重試一次。
+
+        thinking_budget 是 Gemini 2.5 系列的寫法，較新的模型改用
+        thinking_level，傳舊參數會被回 400 且通常不附任何細節。
+        """
+        try:
+            return self.client.models.generate_content(
+                model=self.model, contents=contents, config=self._config()
+            )
+        except Exception as exc:  # noqa: BLE001
+            retriable = (
+                self._use_thinking_config
+                and "400" in str(exc)
+                and "invalid" in str(exc).lower()
+            )
+            if not retriable:
+                raise
+            self._use_thinking_config = False
+            print(
+                f"  ⚠️  模型 {self.model} 不接受 thinking_budget，已自動停用該設定後重試。\n"
+                "     想徹底關掉這個警告，可在 config.yaml 設 thinking_budget: -1",
+                file=sys.stderr,
+            )
+            return self.client.models.generate_content(
+                model=self.model, contents=contents, config=self._config()
+            )
 
     def ask(self, user_text: str) -> str:
         types = self.types
@@ -123,9 +153,7 @@ class GeminiBrain(BaseBrain):
         self.memory.add_turn("user", user_text)
 
         for _ in range(MAX_TOOL_ROUNDS):
-            response = self.client.models.generate_content(
-                model=self.model, contents=contents, config=self._config()
-            )
+            response = self._generate(contents)
 
             calls = list(response.function_calls or [])
             if not calls:

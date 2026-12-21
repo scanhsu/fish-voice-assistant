@@ -163,6 +163,7 @@ assistant/
 scripts/
   clone_voice.py  聲音克隆
   list_models.py  列出你的金鑰能用哪些 Gemini 模型
+  diagnose.py     逐項測試 Gemini 請求設定，找出 400 是哪一項造成的
 data/            記憶檔（已加入 .gitignore）
 ```
 
@@ -205,6 +206,7 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | `401` / `API key not valid` | 檢查 `.env` 的金鑰有沒有多空白或引號，以及填的是不是 `provider` 對應的那一把 |
 | Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
 | `404 ... no longer available to new users` | 型號已汰換。跑 `python scripts/list_models.py` 看能用哪些，填進 `brain.model` |
+| `400 INVALID_ARGUMENT` 且沒有細節 | 跑 `python scripts/diagnose.py`，它會從最小請求開始逐項加回設定，指出是哪一項被拒 |
 | `缺少環境變數` | 訊息會直接告訴你缺哪一個、目前 provider 是誰 |
 | 改了設定卻沒效果 | 檢查有沒有重複的設定名稱；啟動時會報出行號 |
 | `No module named 'tzdata'` / `No time zone found` | `pip install tzdata`（Windows 沒有內建時區資料庫） |
