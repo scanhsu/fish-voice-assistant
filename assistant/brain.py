@@ -275,12 +275,44 @@ def friendly_brain_error(exc: Exception, provider: str) -> str:
     if "permission_denied" in low or "403" in msg:
         return f"{provider} 金鑰沒有權限，可能是沒啟用 API 或金鑰被限制了。"
     if "quota" in low or "resource_exhausted" in low or "429" in msg:
-        return f"{provider} 額度用完或呼叫太頻繁，稍等一下再試。"
+        return _quota_detail(msg, provider)
     if "not found" in low and "model" in low:
         return f"找不到模型「{msg}」，請檢查 config.yaml 的 brain.model 拼字。"
     if "timeout" in low or "connection" in low or "unavailable" in low:
         return f"連不上 {provider}（網路問題）：{msg[:120]}"
     return f"{provider} 發生錯誤：{msg[:200]}"
+
+
+def _quota_detail(msg: str, provider: str) -> str:
+    """額度問題的原因差很多，把伺服器講的細節帶出來而不是只說「額度用完」。"""
+    lines = [f"{provider} 回報額度不足或呼叫太頻繁。"]
+
+    low = msg.lower()
+    if "perday" in low or "per day" in low or "requests_per_day" in low:
+        lines.append("看起來是「每日」上限，今天大概要等到隔天才會重置。")
+    elif "perminute" in low or "per minute" in low or "requests_per_minute" in low:
+        lines.append("看起來是「每分鐘」上限，等一分鐘再試通常就好了。")
+    elif "free_tier" in low or "freetier" in low:
+        lines.append("訊息裡提到 free tier，可能是免費額度的限制。")
+
+    delay = _find(msg, "retryDelay")
+    if delay:
+        lines.append(f"伺服器建議 {delay} 後再試。")
+
+    metric = _find(msg, "quotaId") or _find(msg, "quotaMetric")
+    if metric:
+        lines.append(f"受限的額度項目：{metric}")
+
+    lines.append(f"原始訊息：{msg[:300]}")
+    return "\n     ".join(lines)
+
+
+def _find(msg: str, key: str) -> str:
+    """從錯誤字串裡撈出 'key': 'value' 的值（錯誤內容是 dict 的字串化結果）。"""
+    import re
+
+    m = re.search(rf"['\"]{key}['\"]\s*:\s*['\"]([^'\"]+)['\"]", msg)
+    return m.group(1) if m else ""
 
 
 def _give_up() -> str:
