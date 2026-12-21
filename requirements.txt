@@ -12,6 +12,9 @@ soundfile>=0.12.1
 numpy>=1.24
 
 # --- 設定與工具 ---
+# tzdata：Windows 沒有內建時區資料庫，zoneinfo 需要這個套件才能解析
+# "Asia/Taipei"。Linux/macOS 由系統提供，裝著也無害。
+tzdata>=2024.1
 python-dotenv>=1.0.0
 PyYAML>=6.0
 requests>=2.31

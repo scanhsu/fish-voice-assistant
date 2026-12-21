@@ -188,6 +188,7 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | `401` / `API key not valid` | 檢查 `.env` 的金鑰有沒有多空白或引號，以及填的是不是 `provider` 對應的那一把 |
 | Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
 | `缺少環境變數` | 訊息會直接告訴你缺哪一個、目前 provider 是誰 |
+| `No module named 'tzdata'` / `No time zone found` | `pip install tzdata`（Windows 沒有內建時區資料庫） |
 | 回答太長、唸很久 | 調小 `brain.max_tokens`，或在 `persona` 強調「一次只講兩句」 |
 
 ## 之後可以加的

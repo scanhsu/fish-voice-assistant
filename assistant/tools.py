@@ -1,15 +1,16 @@
 """助理可以呼叫的工具。
 
 新增工具的做法：
-  1. 在 TOOL_SCHEMAS 加一個定義（給 Claude 看的）。
+  1. 在 TOOL_SCHEMAS 加一個定義（給大腦看的）。
   2. 在 ToolBox 加一個同名的 _tool_xxx method。
 """
 from __future__ import annotations
 
+import sys
 import threading
 from datetime import datetime, timedelta
 from typing import Any, Callable
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
@@ -113,7 +114,7 @@ class ToolBox:
     ):
         self.memory = memory
         self.default_location = cfg.get("default_location", "Taipei")
-        self.tz = ZoneInfo(cfg.get("timezone", "Asia/Taipei"))
+        self.tz = _load_timezone(cfg.get("timezone", "Asia/Taipei"))
         self.notify = notify or (lambda text: print(f"\n⏰ {text}"))
         self.timers: list[dict[str, Any]] = []
 
@@ -231,6 +232,22 @@ class ToolBox:
         for t in self.timers:
             t["timer"].cancel()
         self.timers.clear()
+
+
+def _load_timezone(name: str) -> ZoneInfo | None:
+    """載入時區；失敗就回 None，讓程式退回系統本機時間而不是整個掛掉。
+
+    Windows 沒有內建時區資料庫，少了 tzdata 套件就會丟 ZoneInfoNotFoundError。
+    """
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+        print(
+            f"  ⚠️  讀不到時區「{name}」（{exc}），改用系統本機時間。\n"
+            f"     想修正請執行：pip install tzdata",
+            file=sys.stderr,
+        )
+        return None
 
 
 # WMO weather code → 中文
