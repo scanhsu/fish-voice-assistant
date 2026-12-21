@@ -1,5 +1,5 @@
 # --- Fish Audio（TTS / ASR / 聲音克隆）---
-fish-audio-sdk>=2024.12.5
+fish-audio-sdk>=1.20.0
 
 # --- 大腦 ---
 anthropic>=0.40.0
