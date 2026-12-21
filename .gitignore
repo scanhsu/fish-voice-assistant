@@ -7,3 +7,7 @@ data/*.json
 data/*.wav
 data/*.mp3
 !data/.gitkeep
+
+# 你的實際設定（由 config.example.yaml 自動產生，不納入版控，
+# 這樣改設定就不會跟 git pull 衝突）
+config.yaml

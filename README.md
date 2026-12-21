@@ -127,7 +127,13 @@ fish_audio:
 
 ## 設定
 
-全部調整都在 `config.yaml`，改完存檔重開即可。常用的：
+全部調整都在 `config.yaml`，改完存檔重開即可。
+
+`config.yaml` **不納入版控** —— 它是你的個人設定。版控裡只有範本 `config.example.yaml`，程式第一次啟動時會自動複製一份成 `config.yaml`。所以你怎麼改設定都不會跟 `git pull` 衝突。
+
+> 設定寫了卻沒生效？多半是同一個區塊裡有兩個同名設定（YAML 會讓後面的覆蓋前面的）。程式啟動時會偵測並直接告訴你是第幾行。
+
+常用的：
 
 | 設定 | 說明 |
 |---|---|
@@ -144,6 +150,8 @@ fish_audio:
 ## 檔案結構
 
 ```
+config.example.yaml  設定範本（版控）
+config.yaml          你的實際設定（首次啟動自動產生，不進版控）
 assistant/
   config.py    設定載入
   audio_io.py  麥克風錄音 / 喇叭播放
@@ -198,6 +206,7 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
 | `404 ... no longer available to new users` | 型號已汰換。跑 `python scripts/list_models.py` 看能用哪些，填進 `brain.model` |
 | `缺少環境變數` | 訊息會直接告訴你缺哪一個、目前 provider 是誰 |
+| 改了設定卻沒效果 | 檢查有沒有重複的設定名稱；啟動時會報出行號 |
 | `No module named 'tzdata'` / `No time zone found` | `pip install tzdata`（Windows 沒有內建時區資料庫） |
 | 回答太長、唸很久 | 調小 `brain.max_tokens`，或在 `persona` 強調「一次只講兩句」 |
 
