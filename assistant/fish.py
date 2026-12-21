@@ -97,13 +97,18 @@ def friendly_error(exc: Exception) -> str:
         return "Fish Audio 金鑰無效或過期，請確認 .env 裡的 FISH_API_KEY。"
     if "402" in msg or "insufficient" in low or "credit" in low:
         return "Fish Audio 餘額不足，請到 fish.audio 儲值。"
+    if "scope" in low:
+        return (
+            "Fish Audio 金鑰的權限範圍（scope）不含這個功能。\n"
+            "     金鑰本身有效，但建立時沒有勾選語音合成／語音辨識的權限。\n"
+            "     請到 fish.audio 的 API Keys 頁面重新建立一把、勾選所需權限，"
+            "再更新 .env 的 FISH_API_KEY。"
+        )
     if "403" in msg or "forbidden" in low:
         return (
-            "Fish Audio 回 403（沒有權限）。常見原因：\n"
-            "     1. 這個 TTS 模型需要付費方案（config.yaml 的 tts_model，"
-            "可改成 speech-1.6 或 speech-1.5 試試）\n"
-            "     2. 帳號餘額不足或方案已到期\n"
-            "     3. 金鑰權限不足，或用到了別人的 reference_id\n"
+            "Fish Audio 回 403（沒有權限）。\n"
+            "     最常見的是金鑰的權限範圍（scope）不足；"
+            "也可能是餘額不足或方案到期。\n"
             "     跑 python scripts/diagnose_fish.py 可以問出真正的原因"
         )
     if "429" in msg:

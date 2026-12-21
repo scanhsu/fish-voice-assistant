@@ -33,15 +33,41 @@ def main() -> int:
     print(f"金鑰尾碼：…{cfg.fish_api_key[-4:]}（只顯示末四碼）")
     print(f"reference_id：{ref_id or '（未設定，用預設聲音）'}\n")
 
+    findings: list[str] = []
     with httpx.Client(base_url=BASE, headers=headers, timeout=60) as client:
-        _check_auth(client)
-        _check_credit(client)
-        _check_backends(client, ref_id)
-        _check_asr(client)
+        _check_auth(client, findings)
+        _check_credit(client, findings)
+        _check_backends(client, ref_id, findings)
+        _check_asr(client, findings)
 
     print("\n" + "=" * 56)
-    print("把這份輸出整個貼回對話。")
+    _conclude(findings)
     return 0
+
+
+def _conclude(findings: list[str]) -> None:
+    """把觀察到的結果直接講成結論，不要只丟一堆原始輸出。"""
+    if "auth_ok" not in findings:
+        print("結論：金鑰無法通過驗證。請確認 .env 的 FISH_API_KEY 正確無誤。")
+        return
+
+    if "scope" in findings:
+        print(
+            "結論：金鑰有效，但權限範圍（scope）不含語音合成／語音辨識。\n"
+            "\n"
+            "處理方式：到 fish.audio 的 API Keys 頁面，重新建立一把金鑰，\n"
+            "建立時把語音合成（TTS）與語音辨識（ASR）的權限一併勾選，\n"
+            "再把新金鑰填回 .env 的 FISH_API_KEY。\n"
+            "\n"
+            "（這不是餘額或方案的問題 —— 同一把金鑰讀模型清單是正常的。）"
+        )
+        return
+
+    if "tts_ok" in findings:
+        print("結論：TTS 可用。可用的模型見上面標 ✅ 的項目，填進 config.yaml 的 tts_model。")
+        return
+
+    print("結論：TTS 全數失敗，但不是 scope 問題。把上面的輸出貼回對話。")
 
 
 def _show(label: str, resp: httpx.Response) -> None:
@@ -54,16 +80,20 @@ def _show(label: str, resp: httpx.Response) -> None:
         print(f"      {body}")
 
 
-def _check_auth(client: httpx.Client) -> None:
+def _check_auth(client: httpx.Client, findings: list[str]) -> None:
     print("--- 1. 金鑰是否有效 ---")
     try:
         resp = client.get("/model", params={"page_size": 1, "self": True})
         _show("GET /model（列出自己的聲音模型）", resp)
+        if resp.is_success:
+            findings.append("auth_ok")
+        elif "scope" in resp.text.lower():
+            findings.append("scope")
     except Exception as exc:  # noqa: BLE001
         print(f"❌ 連線失敗：{type(exc).__name__}: {exc}")
 
 
-def _check_credit(client: httpx.Client) -> None:
+def _check_credit(client: httpx.Client, findings: list[str]) -> None:
     print("\n--- 2. 餘額 / 方案 ---")
     for path in ("/wallet/self/api-credit", "/wallet/self/package"):
         try:
@@ -75,7 +105,7 @@ def _check_credit(client: httpx.Client) -> None:
             print(f"❌ {path} 連線失敗：{exc}")
 
 
-def _check_backends(client: httpx.Client, ref_id: str) -> None:
+def _check_backends(client: httpx.Client, ref_id: str, findings: list[str]) -> None:
     print("\n--- 3. 哪些 TTS 模型可以用 ---")
     payload: dict[str, object] = {
         "text": "測試",
@@ -97,13 +127,16 @@ def _check_backends(client: httpx.Client, ref_id: str) -> None:
             label = f"model: {backend}"
             if resp.is_success:
                 print(f"✅ {label} → HTTP 200，收到 {len(resp.content)} bytes 音訊")
+                findings.append("tts_ok")
             else:
                 _show(label, resp)
+                if "scope" in resp.text.lower():
+                    findings.append("scope")
         except Exception as exc:  # noqa: BLE001
             print(f"❌ model: {backend} → {type(exc).__name__}: {exc}")
 
 
-def _check_asr(client: httpx.Client) -> None:
+def _check_asr(client: httpx.Client, findings: list[str]) -> None:
     print("\n--- 4. ASR（語音辨識）---")
     # 0.2 秒的無聲 WAV，只為了確認端點權限，不是真的要辨識內容
     import io
@@ -123,6 +156,8 @@ def _check_asr(client: httpx.Client) -> None:
             content=ormsgpack.packb({"audio": buf.getvalue(), "language": "zh"}),
         )
         _show("POST /v1/asr", resp)
+        if "scope" in resp.text.lower():
+            findings.append("scope")
         if resp.is_success:
             print(f"      {resp.text.strip()[:200]}")
     except Exception as exc:  # noqa: BLE001
