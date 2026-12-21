@@ -166,6 +166,7 @@ scripts/
   clone_voice.py  聲音克隆
   list_models.py  列出你的金鑰能用哪些 Gemini 模型
   diagnose.py     逐項測試 Gemini 請求設定，找出 400 是哪一項造成的
+  diagnose_fish.py 讀出 Fish Audio 被 SDK 吞掉的真正錯誤訊息
 data/            記憶檔（已加入 .gitignore）
 ```
 
@@ -205,6 +206,7 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | 一直說「沒聽到聲音」 | `config.yaml` 的 `silence_threshold` 調低（0.005） |
 | 還沒講完就送出 | `silence_stop_seconds` 調大（2.5），或設 0 改手動按 Enter |
 | 播放失敗、無法解碼 | `audio_format` 設成 `wav` |
+| Fish Audio 回 `403 Forbidden` | 跑 `python scripts/diagnose_fish.py`。TTS 是串流回應，SDK 讀不到真正的錯誤內容，這支腳本用非串流方式重送並測試各個模型 |
 | `401` / `API key not valid` | 檢查 `.env` 的金鑰有沒有多空白或引號，以及填的是不是 `provider` 對應的那一把 |
 | Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
 | `404 ... no longer available to new users` | 型號已汰換。跑 `python scripts/list_models.py` 看能用哪些，填進 `brain.model` |

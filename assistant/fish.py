@@ -85,13 +85,27 @@ class FishAudio:
 
 
 def friendly_error(exc: Exception) -> str:
-    """把 Fish Audio 的錯誤翻成人話。"""
+    """把 Fish Audio 的錯誤翻成人話。
+
+    注意：TTS 是串流回應，SDK 取錯誤訊息時讀不到串流的 body，
+    只能退回 "Forbidden" 這類通用字眼，真正的原因拿不到。
+    要看真正的原因得用 scripts/diagnose_fish.py 以非串流方式重送。
+    """
     msg = str(exc)
     low = msg.lower()
     if "401" in msg or "unauthorized" in low:
         return "Fish Audio 金鑰無效或過期，請確認 .env 裡的 FISH_API_KEY。"
     if "402" in msg or "insufficient" in low or "credit" in low:
         return "Fish Audio 餘額不足，請到 fish.audio 儲值。"
+    if "403" in msg or "forbidden" in low:
+        return (
+            "Fish Audio 回 403（沒有權限）。常見原因：\n"
+            "     1. 這個 TTS 模型需要付費方案（config.yaml 的 tts_model，"
+            "可改成 speech-1.6 或 speech-1.5 試試）\n"
+            "     2. 帳號餘額不足或方案已到期\n"
+            "     3. 金鑰權限不足，或用到了別人的 reference_id\n"
+            "     跑 python scripts/diagnose_fish.py 可以問出真正的原因"
+        )
     if "429" in msg:
         return "Fish Audio 呼叫太頻繁，稍等一下再試。"
     if "timeout" in low or "connection" in low:

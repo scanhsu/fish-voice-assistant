@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Fish Audio 診斷：讀出被 SDK 吞掉的真正錯誤訊息。
+
+用法：
+  python scripts/diagnose_fish.py
+
+TTS 是串流回應，SDK 取錯誤訊息時讀不到串流的 body，只能退回通用的
+"Forbidden" 之類的字眼，真正的原因（方案不足、餘額不夠、模型沒權限）
+都在 body 裡。這支腳本用非串流的方式重送同樣的請求，把 body 印出來，
+並逐一測試各個 TTS 模型，找出哪些你的帳號可以用。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import httpx
+import ormsgpack
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from assistant.config import load_config  # noqa: E402
+
+BASE = "https://api.fish.audio"
+BACKENDS = ["s1", "s1-mini", "speech-1.6", "speech-1.5", "s2-pro", "agent-x0"]
+
+
+def main() -> int:
+    cfg = load_config()
+    headers = {"Authorization": f"Bearer {cfg.fish_api_key}"}
+    ref_id = (cfg.fish.get("reference_id") or "").strip()
+
+    print(f"金鑰尾碼：…{cfg.fish_api_key[-4:]}（只顯示末四碼）")
+    print(f"reference_id：{ref_id or '（未設定，用預設聲音）'}\n")
+
+    with httpx.Client(base_url=BASE, headers=headers, timeout=60) as client:
+        _check_auth(client)
+        _check_credit(client)
+        _check_backends(client, ref_id)
+        _check_asr(client)
+
+    print("\n" + "=" * 56)
+    print("把這份輸出整個貼回對話。")
+    return 0
+
+
+def _show(label: str, resp: httpx.Response) -> None:
+    ok = "✅" if resp.is_success else "❌"
+    body = resp.text.strip()
+    if len(body) > 300:
+        body = body[:300] + "…"
+    print(f"{ok} {label} → HTTP {resp.status_code}")
+    if not resp.is_success and body:
+        print(f"      {body}")
+
+
+def _check_auth(client: httpx.Client) -> None:
+    print("--- 1. 金鑰是否有效 ---")
+    try:
+        resp = client.get("/model", params={"page_size": 1, "self": True})
+        _show("GET /model（列出自己的聲音模型）", resp)
+    except Exception as exc:  # noqa: BLE001
+        print(f"❌ 連線失敗：{type(exc).__name__}: {exc}")
+
+
+def _check_credit(client: httpx.Client) -> None:
+    print("\n--- 2. 餘額 / 方案 ---")
+    for path in ("/wallet/self/api-credit", "/wallet/self/package"):
+        try:
+            resp = client.get(path)
+            _show(f"GET {path}", resp)
+            if resp.is_success:
+                print(f"      {resp.text.strip()[:200]}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"❌ {path} 連線失敗：{exc}")
+
+
+def _check_backends(client: httpx.Client, ref_id: str) -> None:
+    print("\n--- 3. 哪些 TTS 模型可以用 ---")
+    payload: dict[str, object] = {
+        "text": "測試",
+        "format": "wav",
+        "normalize": True,
+        "latency": "normal",
+    }
+    if ref_id:
+        payload["reference_id"] = ref_id
+
+    for backend in BACKENDS:
+        try:
+            # 非串流送出，這樣錯誤時 body 讀得到
+            resp = client.post(
+                "/v1/tts",
+                headers={"Content-Type": "application/msgpack", "model": backend},
+                content=ormsgpack.packb(payload),
+            )
+            label = f"model: {backend}"
+            if resp.is_success:
+                print(f"✅ {label} → HTTP 200，收到 {len(resp.content)} bytes 音訊")
+            else:
+                _show(label, resp)
+        except Exception as exc:  # noqa: BLE001
+            print(f"❌ model: {backend} → {type(exc).__name__}: {exc}")
+
+
+def _check_asr(client: httpx.Client) -> None:
+    print("\n--- 4. ASR（語音辨識）---")
+    # 0.2 秒的無聲 WAV，只為了確認端點權限，不是真的要辨識內容
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 3200)
+
+    try:
+        resp = client.post(
+            "/v1/asr",
+            headers={"Content-Type": "application/msgpack"},
+            content=ormsgpack.packb({"audio": buf.getvalue(), "language": "zh"}),
+        )
+        _show("POST /v1/asr", resp)
+        if resp.is_success:
+            print(f"      {resp.text.strip()[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"❌ ASR 連線失敗：{type(exc).__name__}: {exc}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
