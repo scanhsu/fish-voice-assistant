@@ -92,13 +92,15 @@ python scripts/list_models.py
 
 ### Gemini 的 thinking 要注意
 
-Gemini 2.5 系列預設開啟「思考」，而思考會消耗 `max_tokens` 的額度。語音助理的回覆很短（`max_tokens: 400`），若不關掉思考，很容易整個額度被思考吃光、回傳空字串。所以預設是：
+Gemini 預設會「思考」，而思考會消耗 `max_tokens` 的額度。語音助理的回覆很短（`max_tokens: 400`），思考若不壓低，很容易整個額度被吃光、回傳空字串。所以預設壓到最低：
 
 ```yaml
-  thinking_budget: 0   # 關閉思考，最快
+  thinking: "low"
 ```
 
-想讓它想久一點再回答，改成 `-1`（模型自行決定），同時把 `max_tokens` 調大到 1000 以上。
+想讓它想久一點再回答，改成 `high`，同時把 `max_tokens` 調大到 1000 以上。
+
+兩種寫法要分清楚：較新的模型用 **`thinking_level`**（`minimal`/`low`/`medium`/`high`/`xhigh`），舊的 Gemini 2.5 系列用 **`thinking_budget`**（token 數）。填錯的那個會被 API 回 `400` 而且**不附任何原因**。這裡填文字會走 level、填數字會走 budget；真的被拒時程式會自動拿掉該設定重試一次，不會整個卡死。
 
 ## 聲音克隆
 
@@ -142,7 +144,7 @@ fish_audio:
 | `fish_audio.tts_model` | `s1`（最好）/ `speech-1.6` / `speech-1.5` |
 | `brain.provider` | `gemini`（預設）或 `claude` |
 | `brain.model` | 留空 = 用該 provider 的預設（Gemini 為 `gemini-3.5-flash-lite`）。不確定能用哪些就跑 `python scripts/list_models.py` |
-| `brain.thinking_budget` | 只對 Gemini 有效。`0` 關閉思考（預設、最快），`-1` 交給模型決定 |
+| `brain.thinking` | 只對 Gemini 有效。`minimal`／`low`（預設）／`medium`／`high`／`xhigh`，或 `auto` 不指定 |
 | `audio.silence_threshold` | 環境吵就調高（0.02~0.05） |
 | `audio.silence_stop_seconds` | 設成 `0` 改成按 Enter 手動結束錄音 |
 | `tools.default_location` | 沒講地點時查哪裡的天氣 |

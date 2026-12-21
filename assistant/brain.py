@@ -81,10 +81,10 @@ class GeminiBrain(BaseBrain):
         self.types = types
         self.client = genai.Client(api_key=self.api_key)
 
-        # Gemini 2.5 系列預設開啟 thinking，會吃掉 max_output_tokens 的額度，
-        # 導致回覆是空的。語音助理要短又快，預設關掉。
-        self.thinking_budget = int(self.cfg.get("thinking_budget", 0))
-        self._use_thinking_config = True
+        # 思考強度。Gemini 預設會「思考」，而思考會吃掉 max_output_tokens
+        # 的額度，短回覆的語音助理很容易因此拿到空字串，所以壓到最低。
+        self._thinking = _parse_thinking(self.cfg)
+        self._use_thinking_config = self._thinking is not None
 
         self._tools = [
             types.Tool(function_declarations=[_to_gemini_decl(t) for t in TOOL_SCHEMAS])
@@ -101,17 +101,15 @@ class GeminiBrain(BaseBrain):
                 disable=True
             ),
         }
-        if self._use_thinking_config and self.thinking_budget >= 0:
-            kwargs["thinking_config"] = types.ThinkingConfig(
-                thinking_budget=self.thinking_budget
-            )
+        if self._use_thinking_config and self._thinking is not None:
+            kwargs["thinking_config"] = types.ThinkingConfig(**self._thinking)
         return types.GenerateContentConfig(**kwargs)
 
     def _generate(self, contents: list[Any]) -> Any:
         """送出請求；若 thinking_config 不被這個模型接受就拿掉後重試一次。
 
         thinking_budget 是 Gemini 2.5 系列的寫法，較新的模型改用
-        thinking_level，傳舊參數會被回 400 且通常不附任何細節。
+        thinking_level，傳錯的那個會被回 400 且不附任何細節。
         """
         try:
             return self.client.models.generate_content(
@@ -127,8 +125,9 @@ class GeminiBrain(BaseBrain):
                 raise
             self._use_thinking_config = False
             print(
-                f"  ⚠️  模型 {self.model} 不接受 thinking_budget，已自動停用該設定後重試。\n"
-                "     想徹底關掉這個警告，可在 config.yaml 設 thinking_budget: -1",
+                f"  ⚠️  模型 {self.model} 不接受這個思考設定（{self._thinking}），"
+                "已自動停用後重試。\n"
+                '     想關掉這個警告，可在 config.yaml 設 thinking: "auto"',
                 file=sys.stderr,
             )
             return self.client.models.generate_content(
@@ -309,6 +308,52 @@ def friendly_brain_error(exc: Exception, provider: str) -> str:
     if "timeout" in low or "connection" in low or "unavailable" in low:
         return f"連不上 {provider}（網路問題）：{msg[:120]}"
     return f"{provider} 發生錯誤：{msg[:200]}"
+
+
+# Gemini 接受的思考強度（SDK 的 ThinkingLevel）
+THINKING_LEVELS = {"minimal", "low", "medium", "high", "xhigh"}
+
+
+def _parse_thinking(cfg: dict[str, Any]) -> dict[str, Any] | None:
+    """把 config 的 thinking 設定轉成 ThinkingConfig 的參數。
+
+    可填：
+      "low" / "minimal" / "medium" / "high" / "xhigh" → thinking_level
+      數字（例如 0）                                   → thinking_budget（舊的 2.5 系列用）
+      "auto" 或留空                                    → 不送這個設定，交給模型自己決定
+    """
+    if "thinking" not in cfg and "thinking_budget" in cfg:
+        print(
+            "  ⚠️  config.yaml 的 thinking_budget 已不適用於較新的 Gemini 模型"
+            "（會被回 400）。\n"
+            '     請把那一行改成 thinking: "low"。這次先以 low 執行。',
+            file=sys.stderr,
+        )
+        return {"thinking_level": "low"}
+
+    value = cfg.get("thinking", "low")
+
+    if value is None or (isinstance(value, str) and value.strip().lower() in ("", "auto")):
+        return None
+
+    if isinstance(value, bool):  # YAML 的 true/false
+        return {"thinking_level": "high"} if value else {"thinking_level": "minimal"}
+
+    if isinstance(value, int):
+        return {"thinking_budget": value}
+
+    text = str(value).strip().lower()
+    if text in THINKING_LEVELS:
+        return {"thinking_level": text}
+    if text.lstrip("-").isdigit():
+        return {"thinking_budget": int(text)}
+
+    print(
+        f'  ⚠️  config.yaml 的 thinking: "{value}" 不是可用的值，'
+        f"改用 low。可填：{'、'.join(sorted(THINKING_LEVELS))}、auto 或數字。",
+        file=sys.stderr,
+    )
+    return {"thinking_level": "low"}
 
 
 def _model_unavailable(msg: str) -> str:
