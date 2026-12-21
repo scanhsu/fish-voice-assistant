@@ -18,7 +18,7 @@ from .tools import TOOL_SCHEMAS, ToolBox
 MAX_TOOL_ROUNDS = 8  # 防止工具迴圈打不完
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "claude": "claude-sonnet-5-5",
 }
 
@@ -276,11 +276,35 @@ def friendly_brain_error(exc: Exception, provider: str) -> str:
         return f"{provider} 金鑰沒有權限，可能是沒啟用 API 或金鑰被限制了。"
     if "quota" in low or "resource_exhausted" in low or "429" in msg:
         return _quota_detail(msg, provider)
-    if "not found" in low and "model" in low:
-        return f"找不到模型「{msg}」，請檢查 config.yaml 的 brain.model 拼字。"
+    if "404" in msg or "not_found" in low or "not found" in low:
+        return _model_unavailable(msg)
     if "timeout" in low or "connection" in low or "unavailable" in low:
         return f"連不上 {provider}（網路問題）：{msg[:120]}"
     return f"{provider} 發生錯誤：{msg[:200]}"
+
+
+def _model_unavailable(msg: str) -> str:
+    """模型不存在或已停止開放。Google 通常會在訊息裡建議替代型號，撈出來。"""
+    import re
+
+    lines = ["這個模型用不了（可能打錯名稱，或已經停止開放給新使用者）。"]
+
+    # 訊息長這樣：... use models/gemini-3.5-flash-lite for the latest ...
+    suggested = re.findall(r"models/([A-Za-z0-9.\-]+)", msg)
+    current = suggested[0] if suggested else ""
+    alternatives = [m for m in suggested[1:] if m != current]
+    if alternatives:
+        lines.append(f"Google 建議改用：{alternatives[0]}")
+        lines.append(
+            f'請把 config.yaml 改成 model: "{alternatives[0]}" 後重新執行。'
+        )
+    else:
+        lines.append(
+            "執行 python scripts/list_models.py 可以列出你的金鑰實際能用哪些模型。"
+        )
+
+    lines.append(f"原始訊息：{msg[:300]}")
+    return "\n     ".join(lines)
 
 
 def _quota_detail(msg: str, provider: str) -> str:

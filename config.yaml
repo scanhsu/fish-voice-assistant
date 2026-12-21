@@ -41,8 +41,11 @@ brain:
   provider: "gemini"
 
   # 模型名稱。留空 = 用該 provider 的預設
-  #   gemini 預設 gemini-2.5-flash（也可填 gemini-2.5-pro、gemini-2.0-flash）
+  #   gemini 預設 gemini-3.5-flash-lite
   #   claude 預設 claude-sonnet-5-5（也可填 claude-haiku-5-5）
+  #
+  # Gemini 的型號會汰換（舊型號會停止開放給新使用者），不確定能用哪些就執行：
+  #   python scripts/list_models.py
   model: ""
 
   max_tokens: 400

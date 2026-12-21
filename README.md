@@ -82,6 +82,14 @@ brain:
 
 對應的金鑰填進 `.env` 就好，兩個 provider 共用同一套工具、同一份記憶，對話歷史也能無縫接續（歷史只存純文字，不存任何 provider 專屬結構）。
 
+### 型號會汰換
+
+Gemini 的型號名稱不保證長期有效，舊型號會停止開放給新使用者（回 404）。不確定現在能用哪些，直接問 API：
+
+```bash
+python scripts/list_models.py
+```
+
 ### Gemini 的 thinking 要注意
 
 Gemini 2.5 系列預設開啟「思考」，而思考會消耗 `max_tokens` 的額度。語音助理的回覆很短（`max_tokens: 400`），若不關掉思考，很容易整個額度被思考吃光、回傳空字串。所以預設是：
@@ -127,7 +135,7 @@ fish_audio:
 | `fish_audio.reference_id` | 用哪個聲音說話 |
 | `fish_audio.tts_model` | `s1`（最好）/ `speech-1.6` / `speech-1.5` |
 | `brain.provider` | `gemini`（預設）或 `claude` |
-| `brain.model` | 留空 = 用該 provider 的預設。Gemini 可填 `gemini-2.5-flash` / `gemini-2.5-pro` / `gemini-2.0-flash`；Claude 可填 `claude-sonnet-5-5` / `claude-haiku-5-5` |
+| `brain.model` | 留空 = 用該 provider 的預設（Gemini 為 `gemini-3.5-flash-lite`）。不確定能用哪些就跑 `python scripts/list_models.py` |
 | `brain.thinking_budget` | 只對 Gemini 有效。`0` 關閉思考（預設、最快），`-1` 交給模型決定 |
 | `audio.silence_threshold` | 環境吵就調高（0.02~0.05） |
 | `audio.silence_stop_seconds` | 設成 `0` 改成按 Enter 手動結束錄音 |
@@ -146,6 +154,7 @@ assistant/
   cli.py       主迴圈
 scripts/
   clone_voice.py  聲音克隆
+  list_models.py  列出你的金鑰能用哪些 Gemini 模型
 data/            記憶檔（已加入 .gitignore）
 ```
 
@@ -187,6 +196,7 @@ def _tool_get_stock_price(self, symbol: str) -> str:
 | 播放失敗、無法解碼 | `audio_format` 設成 `wav` |
 | `401` / `API key not valid` | 檢查 `.env` 的金鑰有沒有多空白或引號，以及填的是不是 `provider` 對應的那一把 |
 | Gemini 回空白或「沒產生出回覆」 | `thinking_budget` 設 `0`，或把 `max_tokens` 調大 |
+| `404 ... no longer available to new users` | 型號已汰換。跑 `python scripts/list_models.py` 看能用哪些，填進 `brain.model` |
 | `缺少環境變數` | 訊息會直接告訴你缺哪一個、目前 provider 是誰 |
 | `No module named 'tzdata'` / `No time zone found` | `pip install tzdata`（Windows 沒有內建時區資料庫） |
 | 回答太長、唸很久 | 調小 `brain.max_tokens`，或在 `persona` 強調「一次只講兩句」 |
