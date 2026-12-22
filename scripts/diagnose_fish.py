@@ -64,7 +64,13 @@ def _conclude(findings: list[str]) -> None:
         return
 
     if "tts_ok" in findings:
-        print("結論：TTS 可用。可用的模型見上面標 ✅ 的項目，填進 config.yaml 的 tts_model。")
+        print(
+            "結論：Fish Audio 一切正常。\n"
+            "\n"
+            "上面標 ✅ 的 TTS 模型都可以用，填進 config.yaml 的 tts_model 即可\n"
+            "（預設的 s1 品質最好；s1-mini 比較便宜快）。\n"
+            "標 ➖ 的 billing 權限助理用不到，可以忽略。"
+        )
         return
 
     print("結論：TTS 全數失敗，但不是 scope 問題。把上面的輸出貼回對話。")
@@ -121,13 +127,18 @@ def _check_auth(client: httpx.Client, findings: list[str]) -> None:
 
 
 def _check_credit(client: httpx.Client, findings: list[str]) -> None:
-    print("\n--- 2. 餘額 / 方案 ---")
+    print("\n--- 2. 餘額 / 方案（助理不需要這個權限，純參考）---")
     for path in ("/wallet/self/api-credit", "/wallet/self/package"):
         try:
             resp = client.get(path)
-            _show(f"GET {path}", resp)
             if resp.is_success:
+                print(f"✅ GET {path} → HTTP {resp.status_code}")
                 print(f"      {_redact(resp.text.strip())[:200]}")
+            elif "billing:read" in resp.text:
+                # 這把金鑰沒有 billing 權限。助理用不到，不算問題。
+                print(f"➖ GET {path} → 金鑰沒有 billing:read 權限（不影響助理運作）")
+            else:
+                _show(f"GET {path}", resp)
         except Exception as exc:  # noqa: BLE001
             print(f"❌ {path} 連線失敗：{exc}")
 
