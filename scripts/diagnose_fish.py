@@ -70,9 +70,36 @@ def _conclude(findings: list[str]) -> None:
     print("結論：TTS 全數失敗，但不是 scope 問題。把上面的輸出貼回對話。")
 
 
+ID_KEYS = (
+    "_id",
+    "id",
+    "user_id",
+    "team_id",
+    "account_id",
+    "nickname",
+    "email",
+)
+
+
+def _redact(text: str) -> str:
+    """把回應裡的身分資訊遮掉，讓輸出可以安全貼給別人看。
+
+    診斷輸出常常要貼給人看，而餘額／帳號端點的回應會帶使用者與團隊 ID。
+    """
+    import re
+
+    for key in ID_KEYS:
+        text = re.sub(
+            rf'("{key}"\s*:\s*)"[^"]*"',
+            r'\1"<已遮蔽>"',
+            text,
+        )
+    return text
+
+
 def _show(label: str, resp: httpx.Response) -> None:
     ok = "✅" if resp.is_success else "❌"
-    body = resp.text.strip()
+    body = _redact(resp.text.strip())
     if len(body) > 300:
         body = body[:300] + "…"
     print(f"{ok} {label} → HTTP {resp.status_code}")
@@ -100,7 +127,7 @@ def _check_credit(client: httpx.Client, findings: list[str]) -> None:
             resp = client.get(path)
             _show(f"GET {path}", resp)
             if resp.is_success:
-                print(f"      {resp.text.strip()[:200]}")
+                print(f"      {_redact(resp.text.strip())[:200]}")
         except Exception as exc:  # noqa: BLE001
             print(f"❌ {path} 連線失敗：{exc}")
 
